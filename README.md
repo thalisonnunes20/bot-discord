@@ -1,141 +1,143 @@
-# Discord Bot Multifuncional (Musica, Memes, Imagens e YouTube)
+# Multifunctional Discord Bot (Music, Memes, Images and YouTube)
 
-Bot para Discord desenvolvido em Python (`discord.py`) com suporte a transmissao de audio em canais de voz com criptografia DAVE (`davey`), painel interativo de memes, busca de imagens via API do Rule34 e notificacoes automaticas de videos e lives do YouTube.
+**English** | [Português (Brasil)](README.pt-BR.md)
 
-O projeto ja conta com `Dockerfile`, `docker-compose.yml` e pipeline de GitHub Actions que compila e publica automaticamente a imagem multi-arquitetura (`linux/amd64` e `linux/arm64`) no GitHub Container Registry (`ghcr.io`), permitindo instalacao e atualizacao direta via Portainer.
+Python-based Discord bot (`discord.py`) with voice channel audio streaming using DAVE end-to-end encryption (`davey`), interactive meme browser, Rule34 image search panel, and automatic YouTube video and livestream notifications.
 
----
-
-## Sumario
-
-1. [Funcionalidades](#funcionalidades)
-2. [Variaveis de Ambiente](#variaveis-de-ambiente)
-3. [Onde Obter Cada Chave e ID](#onde-obter-cada-chave-e-id)
-4. [Instalacao via Portainer (Recomendado)](#instalacao-via-portainer-recomendado)
-5. [Instalacao via Docker Compose (CLI)](#instalacao-via-docker-compose-cli)
-6. [Execucao Local (Desenvolvimento e Testes)](#execucao-local-desenvolvimento-e-testes)
-7. [Estrutura do Repositorio](#estrutura-do-repositorio)
+This repository includes a `Dockerfile`, `docker-compose.yml`, and a GitHub Actions workflow that automatically builds and publishes multi-architecture images (`linux/amd64` and `linux/arm64`) to GitHub Container Registry (`ghcr.io`) for quick deployment and upgrades via Portainer.
 
 ---
 
-## Funcionalidades
+## Table of Contents
 
-### 1. Player de Musica (`cogs/music.py`)
-- **Painel persistente** criado automaticamente no canal configurado (`MUSIC_CHANNEL_ID`), limpando mensagens antigas do bot.
-- **Reproducao por link direto ou playlist:** ao enviar uma URL do YouTube (video ou playlist) no chat ou pelo botao de busca, a musica entra na fila e comeca a tocar imediatamente sem perguntas intermediarias.
-- **Pesquisa por texto com selecao:** ao digitar o nome de uma musica (no chat ou no modal de busca), o bot retorna ate **5 opcoes** em um menu suspenso para voce escolher qual deseja tocar.
-- **Controles completos no painel:** Anterior, Pausar/Retomar, Pular, Parar e desconectar, Lupa de busca, Embaralhar fila, Modo de repeticao (desligado, faixa atual ou fila completa) e Volume (`10%` a `200%`).
-- **Extracao resiliente:** utiliza `yt-dlp` com runtime `Deno` + `yt-dlp-ejs` para resolver desafios do YouTube, prioridade para streams de audio HLS (`m3u8`) e suporte opcional a `cookies.txt`.
-
-### 2. Painel de Memes (`cogs/memes.py`)
-- **Painel interativo** no canal `MEME_CHANNEL_ID` com limpeza automatica de mensagens de usuarios no canal.
-- **Subreddits PT-BR e EN:** busca direta na API JSON do Reddit (`hot`, `top` da semana e `rising`) com fallback automatico para `meme-api.com`.
-- **Controles:** Novo Meme, BR Aleatorio (sorteia um subreddit em portugues), Trocar Subreddit (menu dividido entre PT-BR e EN), contadores de Like/Cringe e botao para limpar o historico anti-repeticao.
-
-### 3. Painel de Imagens (`cogs/images.py`)
-- **Painel integrado a API do Rule34** no canal `IMAGE_CHANNEL_ID`.
-- **Modal de tags:** alteracao dinamica das tags pesquisadas ou modo `random`.
-- **Paginacao aleatoria e filtro de recencia:** evita repeticao excessiva sorteando paginas e filtrando os resultados mais recentes quando ha volume suficiente de posts.
-
-### 4. Notificacoes do YouTube (`cogs/youtube.py`)
-- **Videos novos (RSS gratuito):** monitora o feed RSS do canal (`YOUTUBE_CHANNEL_ID`) a cada 3 minutos sem consumir cota da API do Google.
-- **Deteccao de lives:** consulta a YouTube Data API v3 (`YOUTUBE_API_KEY`) em intervalo configuravel (`YOUTUBE_LIVE_CHECK_MINUTES`, padrao `15` minutos) para manter o consumo dentro da cota diaria gratuita, com pausa automatica de 60 minutos caso receba erro `403` ou `429`.
-- **Persistencia:** salva o ultimo `video_id` notificado em `youtube_cache.json` dentro do volume `/app/data` para nao enviar notificacoes duplicadas ao reiniciar o container.
+1. [Features](#features)
+2. [Environment Variables](#environment-variables)
+3. [Where to Obtain Each Key and ID](#where-to-obtain-each-key-and-id)
+4. [Portainer Installation (Recommended)](#portainer-installation-recommended)
+5. [Docker Compose Installation (CLI)](#docker-compose-installation-cli)
+6. [Local Execution (Development and Testing)](#local-execution-development-and-testing)
+7. [Repository Structure](#repository-structure)
 
 ---
 
-## Variaveis de Ambiente
+## Features
 
-Modulos cujo ID de canal ficar em `0` ou sem as credenciais correspondentes permanecem inativos sem impedir o funcionamento do restante do bot.
+### 1. Music Player (`cogs/music.py`)
+- **Persistent control panel** automatically created in `MUSIC_CHANNEL_ID`, clearing old bot messages to keep the channel tidy.
+- **Direct link and playlist playback:** sending a YouTube video or playlist URL (in chat or via the search modal) enqueues and starts playing immediately with no extra prompts.
+- **Text search with selection:** typing a song name (in chat or via the search modal) displays a dropdown menu with up to **5 results** so you can pick the exact track.
+- **Full panel controls:** Previous, Pause/Resume, Skip, Stop and disconnect, Search modal, Shuffle queue, Repeat mode (off, current track, or full queue), and Volume (`10%` to `200%`).
+- **Resilient extraction:** uses `yt-dlp` with `Deno` + `yt-dlp-ejs` for YouTube JS challenge solving, prioritizes HLS (`m3u8`) audio streams, and supports an optional `cookies.txt` file.
 
-| Variavel | Obrigatoria | Padrao | Descricao |
+### 2. Meme Panel (`cogs/memes.py`)
+- **Interactive panel** in `MEME_CHANNEL_ID` with automatic cleanup of user messages in the channel.
+- **PT-BR and EN subreddits:** fetches from Reddit's JSON API (`hot`, weekly `top`, and `rising`) with automatic fallback to `meme-api.com`.
+- **Controls:** New Meme, Random BR subreddit, Switch Subreddit (split into PT-BR and EN dropdowns), Like/Cringe counters, and a button to clear the anti-repeat history.
+
+### 3. Image Panel (`cogs/images.py`)
+- **Rule34 API integration** in `IMAGE_CHANNEL_ID`.
+- **Tag modal:** dynamically change search tags or switch back to `random` mode.
+- **Random pagination and recency filter:** avoids repetitive results by randomizing pages and filtering out the newest posts when enough results are available.
+
+### 4. YouTube Notifications (`cogs/youtube.py`)
+- **New videos (free RSS):** polls the channel RSS feed (`YOUTUBE_CHANNEL_ID`) every 3 minutes without consuming Google API quota.
+- **Livestream detection:** checks the YouTube Data API v3 (`YOUTUBE_API_KEY`) on a configurable interval (`YOUTUBE_LIVE_CHECK_MINUTES`, default `15` minutes) to stay within the free daily quota, with an automatic 60-minute backoff if HTTP `403` or `429` occurs.
+- **Persistence:** stores the last notified `video_id` in `youtube_cache.json` inside `/app/data` to prevent duplicate notifications across container restarts.
+
+---
+
+## Environment Variables
+
+Modules whose channel ID is `0` or whose credentials are omitted remain inactive without affecting the rest of the bot.
+
+| Variable | Required | Default | Description |
 |---|---|---|---|
-| `DISCORD_TOKEN` | Sim | - | Token do bot criado no Discord Developer Portal. |
-| `MUSIC_CHANNEL_ID` | Nao | `0` | ID do canal de texto onde o painel de musica sera exibido. |
-| `MEME_CHANNEL_ID` | Nao | `0` | ID do canal de texto onde o painel de memes sera exibido. |
-| `IMAGE_CHANNEL_ID` | Nao | `0` | ID do canal de texto onde o painel de imagens sera exibido. |
-| `RULE34_USER_ID` | Nao | `""` | User ID da conta no Rule34 (obrigatorio para usar o modulo de imagens). |
-| `RULE34_API_KEY` | Nao | `""` | API Key completa de 128 caracteres da conta no Rule34. |
-| `YOUTUBE_API_KEY` | Nao | `""` | Chave da YouTube Data API v3 (usada para detectar lives). |
-| `YOUTUBE_CHANNEL_ID` | Nao | `""` | ID do canal do YouTube monitorado (formato `UC...`). |
-| `YOUTUBE_NOTIFY_CHANNEL_ID` | Nao | `0` | ID do canal do Discord onde os avisos de video/live serao postados. |
-| `YOUTUBE_LIVE_CHECK_MINUTES` | Nao | `15` | Intervalo em minutos entre consultas de live na YouTube Data API. |
-| `BOT_ACTIVITY` | Nao | `Use o Chat de Comandos` | Texto exibido no status "Jogando" do bot no Discord. |
-| `LOG_LEVEL` | Nao | `INFO` | Nivel de log (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
-| `YOUTUBE_CACHE_FILE` | Nao | `youtube_cache.json` | Caminho do arquivo de cache de videos (no Docker: `/app/data/youtube_cache.json`). |
-| `YOUTUBE_COOKIES_FILE` | Nao | `cookies.txt` | Caminho opcional do arquivo de cookies do YouTube (no Docker: `/app/data/cookies.txt`). |
-| `LOG_FILE` | Nao | `bot.log` | Caminho do arquivo de log com rotacao automatica de 5 MB x 3 arquivos (no Docker: `/app/data/bot.log`). |
+| `DISCORD_TOKEN` | Yes | - | Discord bot token from the Discord Developer Portal. |
+| `MUSIC_CHANNEL_ID` | No | `0` | Text channel ID where the music player panel is posted. |
+| `MEME_CHANNEL_ID` | No | `0` | Text channel ID where the meme panel is posted. |
+| `IMAGE_CHANNEL_ID` | No | `0` | Text channel ID where the image panel is posted. |
+| `RULE34_USER_ID` | No | `""` | Rule34 account User ID (required for the images module). |
+| `RULE34_API_KEY` | No | `""` | Full 128-character Rule34 API Key. |
+| `YOUTUBE_API_KEY` | No | `""` | YouTube Data API v3 key (used for livestream detection). |
+| `YOUTUBE_CHANNEL_ID` | No | `""` | Monitored YouTube channel ID (`UC...` format). |
+| `YOUTUBE_NOTIFY_CHANNEL_ID` | No | `0` | Discord channel ID where video/live notifications are sent. |
+| `YOUTUBE_LIVE_CHECK_MINUTES` | No | `15` | Interval in minutes between YouTube Data API live checks. |
+| `BOT_ACTIVITY` | No | `Use o Chat de Comandos` | Text displayed in the bot's "Playing" status on Discord. |
+| `LOG_LEVEL` | No | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
+| `YOUTUBE_CACHE_FILE` | No | `youtube_cache.json` | Video cache file path (in Docker: `/app/data/youtube_cache.json`). |
+| `YOUTUBE_COOKIES_FILE` | No | `cookies.txt` | Optional YouTube cookies file path (in Docker: `/app/data/cookies.txt`). |
+| `LOG_FILE` | No | `bot.log` | Rotating log file path, 5 MB x 3 backups (in Docker: `/app/data/bot.log`). |
 
 ---
 
-## Onde Obter Cada Chave e ID
+## Where to Obtain Each Key and ID
 
-### 1. Discord Bot Token e Permissoes (`DISCORD_TOKEN`)
-1. Acesse o [Discord Developer Portal](https://discord.com/developers/applications) e clique em **New Application**.
-2. No menu lateral, acesse **Bot**.
-3. Clique em **Reset Token** (ou **View Token**) e copie o valor gerado para `DISCORD_TOKEN`.
-4. Na mesma pagina, em **Privileged Gateway Intents**, ative as tres opcoes:
+### 1. Discord Bot Token and Permissions (`DISCORD_TOKEN`)
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and click **New Application**.
+2. Go to the **Bot** tab in the left sidebar.
+3. Click **Reset Token** (or **View Token**) and copy the value into `DISCORD_TOKEN`.
+4. On the same page, under **Privileged Gateway Intents**, enable all three options:
    - **Presence Intent**
    - **Server Members Intent**
    - **Message Content Intent**
-5. Salve as alteracoes (**Save Changes**).
-6. Para convidar o bot ao seu servidor:
-   - Acesse **OAuth2** -> **URL Generator**.
-   - Em **Scopes**, marque `bot`.
-   - Em **Bot Permissions**, marque `Administrator` (ou as permissoes necessarias: ler/enviar mensagens, gerenciar mensagens, incorporar links, conectar e falar em canais de voz).
-   - Abra a URL gerada no navegador e adicione o bot ao servidor.
+5. Click **Save Changes**.
+6. To invite the bot to your server:
+   - Go to **OAuth2** -> **URL Generator**.
+   - Under **Scopes**, select `bot`.
+   - Under **Bot Permissions**, select `Administrator` (or specific permissions: read/send messages, manage messages, embed links, connect, and speak in voice channels).
+   - Open the generated URL in your browser and add the bot to your server.
 
-### 2. IDs dos Canais do Discord (`MUSIC_CHANNEL_ID`, `MEME_CHANNEL_ID`, `IMAGE_CHANNEL_ID`, `YOUTUBE_NOTIFY_CHANNEL_ID`)
-1. No aplicativo do Discord, abra **Configuracoes de Usuario** -> **Avancado**.
-2. Ative o **Modo Desenvolvedor** (**Developer Mode**).
-3. Clique com o botao direito no canal desejado no servidor e selecione **Copiar ID do canal** (**Copy Channel ID**).
-4. Repita para cada canal que deseja ativar (crie canais dedicados para musica, memes e imagens, pois o bot apaga mensagens antigas nesses canais para manter o painel fixo no topo).
+### 2. Discord Channel IDs (`MUSIC_CHANNEL_ID`, `MEME_CHANNEL_ID`, `IMAGE_CHANNEL_ID`, `YOUTUBE_NOTIFY_CHANNEL_ID`)
+1. In Discord, open **User Settings** -> **Advanced**.
+2. Enable **Developer Mode**.
+3. Right-click the target channel in your server and click **Copy Channel ID**.
+4. Repeat for each module you want to enable (use dedicated channels for music, memes, and images, as the bot clears user messages there to keep the control panel pinned).
 
-### 3. Credenciais do Rule34 (`RULE34_USER_ID` e `RULE34_API_KEY`)
-A API do Rule34 exige autenticacao obrigatoria.
-1. Crie uma conta ou faca login em `rule34.xxx`.
-2. Acesse **My Account** -> **Options**.
-3. Localize a secao **API Access Credentials** e gere ou visualize suas credenciais.
-4. Sera exibida uma string contendo `&api_key=...&user_id=...`.
-5. Copie **apenas o numero** de `user_id` para `RULE34_USER_ID`.
-6. Copie **todos os 128 caracteres** de `api_key` para `RULE34_API_KEY` (cuidado ao copiar de terminais ou editores com quebra de linha, pois chaves truncadas retornam erro `Missing authentication`).
+### 3. Rule34 Credentials (`RULE34_USER_ID` and `RULE34_API_KEY`)
+The Rule34 API requires authentication.
+1. Create an account or log in at `rule34.xxx`.
+2. Go to **My Account** -> **Options**.
+3. Find **API Access Credentials** and generate or view your credentials.
+4. You will see a string containing `&api_key=...&user_id=...`.
+5. Copy **only the numeric ID** from `user_id` into `RULE34_USER_ID`.
+6. Copy **all 128 characters** from `api_key` into `RULE34_API_KEY` (watch out for terminal line-wrapping when copying, as truncated keys return `Missing authentication`).
 
-### 4. YouTube Data API v3 e ID do Canal (`YOUTUBE_API_KEY` e `YOUTUBE_CHANNEL_ID`)
-1. Acesse o [Google Cloud Console](https://console.cloud.google.com/) e crie ou selecione um projeto.
-2. No menu **APIs e Servicos** -> **Biblioteca**, pesquise por **YouTube Data API v3** e clique em **Ativar**.
-3. Acesse **APIs e Servicos** -> **Credenciais**, clique em **Criar credenciais** -> **Chave de API** e copie a chave para `YOUTUBE_API_KEY`.
-4. Para pegar o `YOUTUBE_CHANNEL_ID` (que comeca com `UC`):
-   - Abra o canal do YouTube no navegador, clique em **...mais** na descricao e depois em **Compartilhar canal** -> **Copiar ID do canal**.
-   - Caso prefira apenas notificacoes de videos novos via RSS (sem lives), basta preencher `YOUTUBE_CHANNEL_ID` e `YOUTUBE_NOTIFY_CHANNEL_ID`, deixando `YOUTUBE_API_KEY` vazio.
+### 4. YouTube Data API v3 and Channel ID (`YOUTUBE_API_KEY` and `YOUTUBE_CHANNEL_ID`)
+1. Open the [Google Cloud Console](https://console.cloud.google.com/) and create or select a project.
+2. Go to **APIs & Services** -> **Library**, search for **YouTube Data API v3**, and click **Enable**.
+3. Go to **APIs & Services** -> **Credentials**, click **Create Credentials** -> **API key**, and copy it into `YOUTUBE_API_KEY`.
+4. To get `YOUTUBE_CHANNEL_ID` (starts with `UC`):
+   - Open the target YouTube channel in a browser, click **...more** on the description, and select **Share channel** -> **Copy channel ID**.
+   - If you only want free RSS new-video notifications (without livestream checks), set `YOUTUBE_CHANNEL_ID` and `YOUTUBE_NOTIFY_CHANNEL_ID` and leave `YOUTUBE_API_KEY` empty.
 
-### 5. Cookies do YouTube (Opcional - `cookies.txt`)
-Se o IP do seu servidor VPS sofrer bloqueio do YouTube ("Sign in to confirm you're not a bot"):
-1. Instale uma extensao no navegador como **Get cookies.txt LOCALLY**.
-2. Faca login no YouTube em uma aba anonima/dedicada.
-3. Exporte os cookies no formato Netscape para um arquivo chamado `cookies.txt`.
-4. Coloque esse arquivo no diretorio mapeado para `/app/data/cookies.txt` no servidor e reinicie o container.
+### 5. YouTube Cookies (Optional - `cookies.txt`)
+If your VPS IP triggers YouTube bot verification ("Sign in to confirm you're not a bot"):
+1. Install a browser extension such as **Get cookies.txt LOCALLY**.
+2. Sign in to YouTube in a dedicated/incognito session.
+3. Export cookies in Netscape format as `cookies.txt`.
+4. Place the file inside the host directory mapped to `/app/data/cookies.txt` and restart the container.
 
 ---
 
-## Instalacao via Portainer (Recomendado)
+## Portainer Installation (Recommended)
 
-A imagem Docker e compilada automaticamente pelo GitHub Actions a cada push na branch `main` e publicada em:
+The Docker image is automatically built by GitHub Actions on every push to `main` and published to:
 
 `ghcr.io/thalisonnunes20/bot-music-discord:latest`
 
-### Passo 1: Garantir acesso a imagem no GHCR
-Por padrao, pacotes recem-criados no GitHub Packages podem iniciar como **Private**.
-- **Opcao A (Mais simples - Tornar o pacote publico):**
-  1. No GitHub, acesse seu perfil -> **Packages** -> `bot-music-discord`.
-  2. Clique em **Package settings** -> **Change visibility** -> **Public**.
-- **Opcao B (Manter privado):**
-  1. Crie um **Personal Access Token (classic)** no GitHub com permissao `read:packages`.
-  2. No Portainer, va em **Registries** -> **Add registry** -> **Custom registry**, informe URL `ghcr.io`, seu usuario do GitHub e o token gerado.
+### Step 1: Ensure Access to the GHCR Image
+Newly created GitHub Packages may default to **Private** visibility.
+- **Option A (Simplest - Make the package public):**
+  1. On GitHub, open your profile -> **Packages** -> `bot-music-discord`.
+  2. Click **Package settings** -> **Change visibility** -> **Public**.
+- **Option B (Keep it private):**
+  1. Create a GitHub **Personal Access Token (classic)** with the `read:packages` scope.
+  2. In Portainer, go to **Registries** -> **Add registry** -> **Custom registry**, enter URL `ghcr.io`, your GitHub username, and the token.
 
-### Passo 2: Criar o Stack no Portainer
-1. No Portainer, acesse seu ambiente -> **Stacks** -> **Add stack**.
-2. Defina o nome (ex.: `bot-music-discord`) e selecione **Web editor**.
-3. Cole o YAML abaixo:
+### Step 2: Create the Stack in Portainer
+1. In Portainer, select your environment -> **Stacks** -> **Add stack**.
+2. Give it a name (e.g., `bot-music-discord`) and choose **Web editor**.
+3. Paste the following YAML:
 
 ```yaml
 services:
@@ -171,24 +173,24 @@ volumes:
   bot_data:
 ```
 
-> Nota sobre o volume: o YAML acima usa o volume gerenciado `bot_data` para funcionar direto no Web Editor do Portainer sem erro de caminho relativo. Caso queira acessar `cookies.txt` e `bot.log` facilmente por uma pasta fixa do host (como `/opt/bot-music-discord/data`), substitua `bot_data:/app/data` por `/opt/bot-music-discord/data:/app/data` e remova o bloco `volumes:` do final.
+> Note on volumes: the YAML above uses the named volume `bot_data` so it deploys directly from Portainer's Web Editor without relative-path issues. If you want easy host access to `cookies.txt` and `bot.log` in a fixed folder (such as `/opt/bot-music-discord/data`), replace `bot_data:/app/data` with `/opt/bot-music-discord/data:/app/data` and remove the trailing `volumes:` block.
 
-### Passo 3: Preencher as Variaveis de Ambiente no Portainer
-Nao e necessario criar nenhum arquivo `.env` no servidor.
-1. Logo abaixo do editor YAML, na secao **Environment variables**, clique em **Add an environment variable** (ou **Advanced mode** para colar tudo em bloco).
-2. Adicione `DISCORD_TOKEN` e as demais variaveis dos modulos que deseja usar.
-3. Clique em **Deploy the stack**.
+### Step 3: Set Environment Variables in Portainer
+You do not need to create a `.env` file on the server.
+1. Directly below the YAML editor, under **Environment variables**, click **Add an environment variable** (or **Advanced mode** to paste them all at once).
+2. Add `DISCORD_TOKEN` and the variables for the modules you want to enable.
+3. Click **Deploy the stack**.
 
-### Como Atualizar pelo Portainer
-- Quando houver codigo novo no repositorio ou voce quiser atualizar a versao do `yt-dlp` (executando manualmente o workflow **Build and Publish Docker Image** na aba **Actions** do GitHub):
-  1. Aguarde o workflow concluir no GitHub.
-  2. No Portainer, abra o Stack -> clique em **Editor** -> ative **Pull and redeploy** (ou **Update the stack** com **Re-pull image and redeploy** marcado).
+### Updating via Portainer
+- Whenever new code is pushed or you want a newer `yt-dlp` release (by manually triggering the **Build and Publish Docker Image** workflow under GitHub **Actions**):
+  1. Wait for the GitHub workflow to finish.
+  2. In Portainer, open the stack -> **Editor** -> enable **Pull and redeploy** (or click **Update the stack** with **Re-pull image and redeploy** checked).
 
 ---
 
-## Instalacao via Docker Compose (CLI)
+## Docker Compose Installation (CLI)
 
-Caso prefira subir diretamente por linha de comando no servidor Linux:
+If you prefer running via command line on a Linux server:
 
 ```bash
 git clone https://github.com/thalisonnunes20/bot-music-discord.git
@@ -197,38 +199,38 @@ cp .env.example .env
 nano .env
 ```
 
-Preencha suas chaves no `.env` e suba o container usando a imagem pronta do GHCR:
+Fill in your credentials in `.env` and start the container using the prebuilt GHCR image:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-Para acompanhar os logs:
+To follow logs:
 
 ```bash
 docker compose logs -f
 ```
 
-Para atualizar para a versao mais recente:
+To upgrade to the latest image:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-*(Caso queira compilar a imagem localmente em vez de baixar do GHCR, troque `image: ...` por `build: .` no `docker-compose.yml` e execute `docker compose up -d --build`.)*
+*(If you want to build the image locally instead of pulling from GHCR, replace `image: ...` with `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.)*
 
 ---
 
-## Execucao Local (Desenvolvimento e Testes)
+## Local Execution (Development and Testing)
 
-### Pre-requisitos
+### Prerequisites
 - Python 3.12+
-- FFmpeg disponivel no `PATH`
-- Deno (recomendado) ou Node.js 22+ disponivel no `PATH` (necessario para o `yt-dlp-ejs`)
-- Em Linux sem Docker: bibliotecas `libopus0` e `ffmpeg` instaladas (`apt install ffmpeg libopus0`)
+- FFmpeg available in `PATH`
+- Deno (recommended) or Node.js 22+ available in `PATH` (required by `yt-dlp-ejs`)
+- On bare-metal Linux: `libopus0` and `ffmpeg` (`apt install ffmpeg libopus0`)
 
-### Passo a passo
+### Setup
 
 ```bash
 git clone https://github.com/thalisonnunes20/bot-music-discord.git
@@ -244,7 +246,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edite o `.env` com suas chaves de teste e execute:
+Edit `.env` with your test credentials and run:
 
 ```bash
 python bot.py
@@ -252,26 +254,27 @@ python bot.py
 
 ---
 
-## Estrutura do Repositorio
+## Repository Structure
 
 ```text
 .
 ├── .github/
 │   └── workflows/
-│       └── docker.yml      # Build e publicacao automatica no GHCR
+│       └── docker.yml      # Automated GHCR Docker build and push
 ├── cogs/
 │   ├── __init__.py
-│   ├── images.py           # Modulo de imagens (Rule34)
-│   ├── memes.py            # Modulo de memes (Reddit / meme-api)
-│   ├── music.py            # Modulo de musica (yt-dlp + FFmpeg + DAVE)
-│   └── youtube.py          # Monitor de videos (RSS) e lives (API v3)
+│   ├── images.py           # Image search module (Rule34)
+│   ├── memes.py            # Meme browser module (Reddit / meme-api)
+│   ├── music.py            # Music player module (yt-dlp + FFmpeg + DAVE)
+│   └── youtube.py          # Video (RSS) and livestream (API v3) monitor
 ├── .dockerignore
-├── .env.example            # Modelo de variaveis de ambiente (sem chaves)
+├── .env.example            # Environment variable template (no secrets)
 ├── .gitignore
-├── bot.py                  # Ponto de entrada, intents, logs e carregamento de cogs
-├── docker-compose.yml      # Configuracao pronta para Portainer e Docker Compose
-├── Dockerfile              # Imagem Python 3.12 + FFmpeg + libopus0 + Deno
+├── bot.py                  # Entry point, intents, logging, and cog loader
+├── docker-compose.yml      # Portainer and Docker Compose stack definition
+├── Dockerfile              # Python 3.12 + FFmpeg + libopus0 + Deno image
 ├── LICENSE
-├── README.md
+├── README.md               # English documentation
+├── README.pt-BR.md         # Portuguese (Brazil) documentation
 └── requirements.txt
 ```
