@@ -123,12 +123,12 @@ Se o IP do seu servidor VPS sofrer bloqueio do YouTube ("Sign in to confirm you'
 
 A imagem Docker e compilada automaticamente pelo GitHub Actions a cada push na branch `main` e publicada em:
 
-`ghcr.io/thalisonnunes20/bot-music-discord:latest`
+`ghcr.io/thalisonnunes20/bot-discord:latest`
 
 ### Passo 1: Garantir acesso a imagem no GHCR
 Por padrao, pacotes recem-criados no GitHub Packages podem iniciar como **Private**.
 - **Opcao A (Mais simples - Tornar o pacote publico):**
-  1. No GitHub, acesse seu perfil -> **Packages** -> `bot-music-discord`.
+  1. No GitHub, acesse seu perfil -> **Packages** -> `bot-discord`.
   2. Clique em **Package settings** -> **Change visibility** -> **Public**.
 - **Opcao B (Manter privado):**
   1. Crie um **Personal Access Token (classic)** no GitHub com permissao `read:packages`.
@@ -136,14 +136,14 @@ Por padrao, pacotes recem-criados no GitHub Packages podem iniciar como **Privat
 
 ### Passo 2: Criar o Stack no Portainer
 1. No Portainer, acesse seu ambiente -> **Stacks** -> **Add stack**.
-2. Defina o nome (ex.: `bot-music-discord`) e selecione **Web editor**.
+2. Defina o nome (ex.: `bot-discord`) e selecione **Web editor**.
 3. Cole o YAML abaixo:
 
 ```yaml
 services:
   bot:
-    image: ghcr.io/thalisonnunes20/bot-music-discord:latest
-    container_name: bot-music-discord
+    image: ghcr.io/thalisonnunes20/bot-discord:latest
+    container_name: bot-discord
     restart: unless-stopped
     environment:
       - DISCORD_TOKEN=${DISCORD_TOKEN}
@@ -173,7 +173,7 @@ volumes:
   bot_data:
 ```
 
-> Nota sobre o volume: o YAML acima usa o volume gerenciado `bot_data` para funcionar direto no Web Editor do Portainer sem erro de caminho relativo. Caso queira acessar `cookies.txt` e `bot.log` facilmente por uma pasta fixa do host (como `/opt/bot-music-discord/data`), substitua `bot_data:/app/data` por `/opt/bot-music-discord/data:/app/data` e remova o bloco `volumes:` do final.
+> Nota sobre o volume: o YAML acima usa o volume gerenciado `bot_data` para funcionar direto no Web Editor do Portainer sem erro de caminho relativo. Caso queira acessar `cookies.txt` e `bot.log` facilmente por uma pasta fixa do host (como `/opt/bot-discord/data`), substitua `bot_data:/app/data` por `/opt/bot-discord/data:/app/data` e remova o bloco `volumes:` do final.
 
 ### Passo 3: Preencher as Variaveis de Ambiente no Portainer
 Nao e necessario criar nenhum arquivo `.env` no servidor.
@@ -193,8 +193,8 @@ Nao e necessario criar nenhum arquivo `.env` no servidor.
 Caso prefira subir diretamente por linha de comando no servidor Linux:
 
 ```bash
-git clone https://github.com/thalisonnunes20/bot-music-discord.git
-cd bot-music-discord
+git clone https://github.com/thalisonnunes20/bot-discord.git
+cd bot-discord
 cp .env.example .env
 nano .env
 ```
@@ -233,8 +233,8 @@ docker compose pull && docker compose up -d
 ### Passo a passo
 
 ```bash
-git clone https://github.com/thalisonnunes20/bot-music-discord.git
-cd bot-music-discord
+git clone https://github.com/thalisonnunes20/bot-discord.git
+cd bot-discord
 
 python -m venv .venv
 # Linux/macOS:

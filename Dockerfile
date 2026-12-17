@@ -2,7 +2,7 @@ FROM denoland/deno:bin AS deno
 
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.source="https://github.com/thalisonnunes20/bot-music-discord"
+LABEL org.opencontainers.image.source="https://github.com/thalisonnunes20/bot-discord"
 LABEL org.opencontainers.image.description="Discord Bot (Music, Memes, Images, YouTube Notifications)"
 
 COPY --from=deno /deno /usr/local/bin/deno

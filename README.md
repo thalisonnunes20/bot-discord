@@ -123,12 +123,12 @@ If your VPS IP triggers YouTube bot verification ("Sign in to confirm you're not
 
 The Docker image is automatically built by GitHub Actions on every push to `main` and published to:
 
-`ghcr.io/thalisonnunes20/bot-music-discord:latest`
+`ghcr.io/thalisonnunes20/bot-discord:latest`
 
 ### Step 1: Ensure Access to the GHCR Image
 Newly created GitHub Packages may default to **Private** visibility.
 - **Option A (Simplest - Make the package public):**
-  1. On GitHub, open your profile -> **Packages** -> `bot-music-discord`.
+  1. On GitHub, open your profile -> **Packages** -> `bot-discord`.
   2. Click **Package settings** -> **Change visibility** -> **Public**.
 - **Option B (Keep it private):**
   1. Create a GitHub **Personal Access Token (classic)** with the `read:packages` scope.
@@ -136,14 +136,14 @@ Newly created GitHub Packages may default to **Private** visibility.
 
 ### Step 2: Create the Stack in Portainer
 1. In Portainer, select your environment -> **Stacks** -> **Add stack**.
-2. Give it a name (e.g., `bot-music-discord`) and choose **Web editor**.
+2. Give it a name (e.g., `bot-discord`) and choose **Web editor**.
 3. Paste the following YAML:
 
 ```yaml
 services:
   bot:
-    image: ghcr.io/thalisonnunes20/bot-music-discord:latest
-    container_name: bot-music-discord
+    image: ghcr.io/thalisonnunes20/bot-discord:latest
+    container_name: bot-discord
     restart: unless-stopped
     environment:
       - DISCORD_TOKEN=${DISCORD_TOKEN}
@@ -173,7 +173,7 @@ volumes:
   bot_data:
 ```
 
-> Note on volumes: the YAML above uses the named volume `bot_data` so it deploys directly from Portainer's Web Editor without relative-path issues. If you want easy host access to `cookies.txt` and `bot.log` in a fixed folder (such as `/opt/bot-music-discord/data`), replace `bot_data:/app/data` with `/opt/bot-music-discord/data:/app/data` and remove the trailing `volumes:` block.
+> Note on volumes: the YAML above uses the named volume `bot_data` so it deploys directly from Portainer's Web Editor without relative-path issues. If you want easy host access to `cookies.txt` and `bot.log` in a fixed folder (such as `/opt/bot-discord/data`), replace `bot_data:/app/data` with `/opt/bot-discord/data:/app/data` and remove the trailing `volumes:` block.
 
 ### Step 3: Set Environment Variables in Portainer
 You do not need to create a `.env` file on the server.
@@ -193,8 +193,8 @@ You do not need to create a `.env` file on the server.
 If you prefer running via command line on a Linux server:
 
 ```bash
-git clone https://github.com/thalisonnunes20/bot-music-discord.git
-cd bot-music-discord
+git clone https://github.com/thalisonnunes20/bot-discord.git
+cd bot-discord
 cp .env.example .env
 nano .env
 ```
@@ -233,8 +233,8 @@ docker compose pull && docker compose up -d
 ### Setup
 
 ```bash
-git clone https://github.com/thalisonnunes20/bot-music-discord.git
-cd bot-music-discord
+git clone https://github.com/thalisonnunes20/bot-discord.git
+cd bot-discord
 
 python -m venv .venv
 # Linux/macOS:

@@ -1,7 +1,7 @@
 services:
   bot:
-    image: ghcr.io/thalisonnunes20/bot-music-discord:latest
-    container_name: bot-music-discord
+    image: ghcr.io/thalisonnunes20/bot-discord:latest
+    container_name: bot-discord
     restart: unless-stopped
     environment:
       - DISCORD_TOKEN=${DISCORD_TOKEN}
