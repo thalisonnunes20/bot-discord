@@ -136,7 +136,10 @@ class YouTube(commands.Cog):
                 self._live_id = None
 
         except Exception as e:
-            logger.error(f'[YouTube] Erro ao verificar live: {e}')
+            msg = str(e)
+            if YOUTUBE_API_KEY:
+                msg = msg.replace(YOUTUBE_API_KEY, '[REDACTED]')
+            logger.error(f'[YouTube] Erro ao verificar live: {type(e).__name__}: {msg}')
 
     # ── Verificação de vídeos novos ────────────────────────────────────────────
 

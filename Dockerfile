@@ -11,7 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libopus0 \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /bin/bash appuser
 
 WORKDIR /app
 
@@ -22,9 +23,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-COPY bot.py .
+COPY bot.py entrypoint.py ./
 COPY cogs/ ./cogs/
 
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data && chown -R appuser:appuser /app
 
-CMD ["python", "bot.py"]
+CMD ["python", "entrypoint.py"]

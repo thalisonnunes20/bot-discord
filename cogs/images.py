@@ -9,6 +9,14 @@ import json
 IMAGE_CHANNEL_ID = int(os.getenv('IMAGE_CHANNEL_ID', 0))
 RULE34_USER_ID = os.getenv('RULE34_USER_ID', '')
 RULE34_API_KEY = os.getenv('RULE34_API_KEY', '')
+RULE34_API_URL = 'https://api.rule34.xxx/index.php'
+
+
+def _sanitize_error(err: Exception) -> str:
+    msg = str(err)
+    if RULE34_API_KEY:
+        msg = msg.replace(RULE34_API_KEY, '[REDACTED]')
+    return msg
 
 # Quantidade mínima de posts que um resultado precisa ter para que o filtro
 # de recência seja aplicado. Se a busca retornar menos que isso, nenhum post
@@ -129,54 +137,35 @@ class Images(commands.Cog):
             })
         return self._session
 
-    async def fetch_rule34_image(self, tags: str) -> dict | None:
+    def _build_params(self, query_tags: str, pid: int) -> dict[str, str]:
+        params = {
+            'page': 'dapi',
+            's': 'post',
+            'q': 'index',
+            'tags': query_tags,
+            'limit': '100',
+            'pid': str(pid),
+            'json': '1',
+        }
+        if RULE34_USER_ID and RULE34_API_KEY:
+            params['user_id'] = RULE34_USER_ID
+            params['api_key'] = RULE34_API_KEY
+        return params
+
+    async def fetch_rule34_image(self, tags: str) -> dict | str | None:
         session = await self.get_session()
         try:
             # Se a tag for 'random', buscamos sem tags específicas para pegar posts recentes aleatórios
             query_tags = "" if tags.lower() == 'random' else tags
 
-            # ── Verificação de quantidade total ───────────────────────────
-            # Para tags específicas, primeiro verificamos quantos posts existem
-            # para não sortear uma página vazia (como aconteceu com 'ilulu').
-            max_pid = 0
-            if query_tags:
-                count_url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&tags={query_tags.replace(" ", "+")}&limit=1&json=1'
-                if RULE34_USER_ID and RULE34_API_KEY:
-                    count_url += f'&user_id={RULE34_USER_ID}&api_key={RULE34_API_KEY}'
-                
-                async with session.get(count_url) as count_resp:
-                    if count_resp.status == 200:
-                        count_content = await count_resp.text()
-                        try:
-                            count_data = json.loads(count_content)
-                            if isinstance(count_data, list) and len(count_data) > 0:
-                                # A API não retorna o total no JSON de posts, mas podemos 
-                                # inferir ou usar um método mais simples: se a primeira 
-                                # página já é pequena, não precisamos de paginação aleatória.
-                                # Se houver muitos posts, permitimos a paginação.
-                                pass 
-                        except: pass
-
             # Sorteia uma página aleatória dentro do intervalo configurado.
             page = random.randint(_PAGE_MIN, _PAGE_MAX)
             pid = page * 100
+            params = self._build_params(query_tags, pid)
 
-            # Construção da URL com autenticação se disponível e formato JSON
-            url = (
-                f'https://api.rule34.xxx/index.php'
-                f'?page=dapi&s=post&q=index'
-                f'&tags={query_tags.replace(" ", "+")}'
-                f'&limit=100'
-                f'&pid={pid}'
-                f'&json=1'
-            )
-            
-            if RULE34_USER_ID and RULE34_API_KEY:
-                url += f'&user_id={RULE34_USER_ID}&api_key={RULE34_API_KEY}'
-            
-            logging.info(f'Buscando imagens Rule34 (página {page}): {url.split("api_key=")[0]}')
-            
-            async with session.get(url) as resp:
+            logging.info(f'Buscando imagens Rule34 (página {page}, tags={tags!r})')
+
+            async with session.get(RULE34_API_URL, params=params) as resp:
                 if resp.status != 200:
                     logging.error(f'Erro API Rule34: Status {resp.status}')
                     return None
@@ -211,19 +200,17 @@ class Images(commands.Cog):
                 return random.choice(data)
                 
         except Exception as e:
-            logging.error(f'Erro ao buscar imagem do Rule34: {e}', exc_info=True)
+            logging.error(f'Erro ao buscar imagem do Rule34: {type(e).__name__}: {_sanitize_error(e)}')
             return None
 
     async def _fetch_fallback(self, query_tags: str) -> dict | None:
         """Busca na página 0 caso a página sorteada falhe ou esteja vazia."""
         session = await self.get_session()
-        url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&tags={query_tags.replace(" ", "+")}&limit=100&pid=0&json=1'
-        if RULE34_USER_ID and RULE34_API_KEY:
-            url += f'&user_id={RULE34_USER_ID}&api_key={RULE34_API_KEY}'
-        
-        async with session.get(url) as resp:
-            if resp.status == 200:
-                try:
+        params = self._build_params(query_tags, 0)
+
+        try:
+            async with session.get(RULE34_API_URL, params=params) as resp:
+                if resp.status == 200:
                     data = json.loads(await resp.text())
                     if data and isinstance(data, list):
                         # Aplica filtro de recência também no fallback se houver posts suficientes
@@ -232,7 +219,8 @@ class Images(commands.Cog):
                             cutoff = int(len(data_sorted) * _RECENCY_DISCARD_RATIO)
                             data = data_sorted[cutoff:]
                         return random.choice(data)
-                except: pass
+        except Exception as e:
+            logging.warning(f'Erro no fallback Rule34: {type(e).__name__}: {_sanitize_error(e)}')
         return None
 
     async def get_or_create_panel(self, guild: discord.Guild) -> discord.Message:

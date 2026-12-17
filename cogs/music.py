@@ -4,6 +4,7 @@ import logging
 import os
 import random
 import time
+from urllib.parse import urlparse
 
 import discord
 from discord import FFmpegPCMAudio
@@ -26,6 +27,25 @@ REPEAT_LABELS = {
 }
 
 
+ALLOWED_MUSIC_DOMAINS = (
+    'youtube.com',
+    'youtu.be',
+    'soundcloud.com',
+)
+
+
+def _is_allowed_music_url(url: str) -> bool:
+    """Permite apenas URLs HTTP(S) de plataformas de áudio suportadas (previne SSRF)."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().rstrip('.')
+    return any(host == domain or host.endswith(f'.{domain}') for domain in ALLOWED_MUSIC_DOMAINS)
+
+
 def _resolve_cookies_file() -> str | None:
     """Retorna o caminho de cookies.txt se existir como arquivo válido."""
     candidates = [
@@ -45,7 +65,6 @@ def _build_ydl_opts(**overrides) -> dict:
         'quiet': True,
         'no_warnings': False,
         'logger': logging.getLogger('yt_dlp'),
-        'nocheckcertificate': True,
         'source_address': '0.0.0.0',
         'js_runtimes': {'deno': {}, 'node': {}},
         'remote_components': {'ejs:github'},
@@ -573,6 +592,10 @@ class Music(commands.Cog):
 
         # ── Link direto (toca direto, sem perguntar) ─────────────────────────
         if query.startswith(('http://', 'https://')):
+            if not _is_allowed_music_url(query):
+                msg = '⚠️ Apenas links do YouTube e SoundCloud são suportados.'
+                await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=6))
+                return
             try:
                 vc = await self.ensure_voice(guild, author.voice.channel)
             except Exception as e:
