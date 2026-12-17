@@ -1,0 +1,14 @@
+.git/
+.github/
+.env
+.env.*
+cookies.txt
+bot.log*
+youtube_cache.json
+data/
+venv/
+.venv/
+__pycache__/
+*.pyc
+README.md
+LICENSE

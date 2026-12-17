@@ -1,0 +1,37 @@
+# Secrets and runtime configuration
+.env
+.env.*
+!.env.example
+cookies.txt
+*.cookies
+
+# Logs and runtime data
+bot.log
+bot.log.*
+*.log
+youtube_cache.json
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

@@ -1,47 +1,137 @@
-import discord
-from discord.ext import commands
-from discord import FFmpegPCMAudio
-import yt_dlp
 import asyncio
-import logging
-import random
-import os
 from collections import deque
+import logging
+import os
+import random
+import time
+
+import discord
+from discord import FFmpegPCMAudio
+from discord.ext import commands
+import yt_dlp
+
+logger = logging.getLogger(__name__)
 
 MUSIC_CHANNEL_ID = int(os.getenv('MUSIC_CHANNEL_ID', 0))
 
 FFMPEG_OPTIONS = {
-    'before_options': '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5',
-    'options': '-vn'
+    'before_options': '-nostdin -loglevel error -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5',
+    'options': '-vn',
 }
 
-COOKIES_FILE = 'cookies.txt' if os.path.exists('cookies.txt') else None
-
-YDL_OPTS = {
-    'format': 'bestaudio/best',
-    'quiet': True,
-    'noplaylist': True,
-    'nocheckcertificate': True,
-    'ignoreerrors': False,
-    'no_warnings': True,
-    'default_search': 'auto',
-    'source_address': '0.0.0.0',
-    'cookiefile': COOKIES_FILE,
+REPEAT_LABELS = {
+    0: '➡️ Sem repetição',
+    1: '🔂 Repetindo esta música',
+    2: '🔁 Repetindo fila toda',
 }
 
-YDL_OPTS_PLAYLIST = {
-    'quiet': True,
-    'extract_flat': 'in_playlist',
-    'noplaylist': False,
-    'nocheckcertificate': True,
-    'ignoreerrors': True,
-    'no_warnings': True,
-    'source_address': '0.0.0.0',
-    'cookiefile': COOKIES_FILE,
-}
 
-# ─── Repeat mode labels ───────────────────────────────────────────────────────
-REPEAT_LABELS = {0: '➡️ Sem repetição', 1: '🔂 Repetindo esta música', 2: '🔁 Repetindo fila toda'}
+def _resolve_cookies_file() -> str | None:
+    """Retorna o caminho de cookies.txt se existir como arquivo válido."""
+    candidates = [
+        os.getenv('YOUTUBE_COOKIES_FILE', '').strip(),
+        'cookies.txt',
+        os.path.join('data', 'cookies.txt'),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def _build_ydl_opts(**overrides) -> dict:
+    """Monta opções padrão do yt-dlp com runtime JS, EJS e cookies opcionais."""
+    opts: dict = {
+        'quiet': True,
+        'no_warnings': False,
+        'logger': logging.getLogger('yt_dlp'),
+        'nocheckcertificate': True,
+        'source_address': '0.0.0.0',
+        'js_runtimes': {'deno': {}, 'node': {}},
+        'remote_components': {'ejs:github'},
+    }
+    cookies_file = _resolve_cookies_file()
+    if cookies_file:
+        opts['cookiefile'] = cookies_file
+    opts.update(overrides)
+    return opts
+
+
+def _extract_stream_url(info: dict, title: str) -> str:
+    """Seleciona a melhor URL de stream de áudio retornada pelo yt-dlp."""
+    if not info:
+        raise ValueError(f"yt-dlp não retornou informações para '{title}'")
+
+    if info.get('url'):
+        return info['url']
+
+    if info.get('requested_formats'):
+        for fmt in info['requested_formats']:
+            if fmt.get('acodec') not in (None, 'none') and fmt.get('url'):
+                return fmt['url']
+
+    formats = info.get('formats') or []
+    hls_audio = [
+        f for f in formats
+        if f.get('url')
+        and f.get('vcodec') == 'none'
+        and 'm3u8' in (f.get('protocol') or '')
+    ]
+    if hls_audio:
+        best = max(hls_audio, key=lambda f: f.get('abr') or f.get('tbr') or 0)
+        return best['url']
+
+    audio_formats = [
+        f for f in formats
+        if f.get('url') and f.get('acodec') not in (None, 'none')
+    ]
+    if audio_formats:
+        best = max(audio_formats, key=lambda f: f.get('abr') or f.get('tbr') or 0)
+        return best['url']
+
+    raise ValueError(f"Nenhuma URL de stream de áudio encontrada para '{title}'")
+
+
+def _is_playlist_url(url: str) -> bool:
+    return 'list=' in url or '/playlist' in url or '/sets/' in url
+
+
+def _build_entry_url(entry: dict) -> str | None:
+    entry_url = entry.get('url', '')
+    if entry_url.startswith(('http://', 'https://')):
+        return entry_url
+    entry_id = entry.get('id')
+    if entry_id:
+        return f'https://www.youtube.com/watch?v={entry_id}'
+    return None
+
+
+# ─── Modal de Busca ───────────────────────────────────────────────────────────
+
+class MusicSearchModal(discord.ui.Modal, title='Buscar Música'):
+    query_input = discord.ui.TextInput(
+        label='Nome da música ou Link do YouTube',
+        placeholder='Ex: Linkin Park Numb ou https://www.youtube.com/...',
+        style=discord.TextStyle.short,
+        required=True,
+        min_length=1,
+        max_length=200,
+    )
+
+    def __init__(self, cog: 'Music'):
+        super().__init__()
+        self.cog = cog
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        query = self.query_input.value.strip()
+        await self.cog.process_query(
+            guild=interaction.guild,
+            author=interaction.user,
+            query=query,
+            reply=interaction.followup.send,
+            is_ephemeral=True,
+        )
 
 
 # ─── Embed do painel ──────────────────────────────────────────────────────────
@@ -52,8 +142,11 @@ def build_embed(state: dict) -> discord.Embed:
     if not current:
         embed = discord.Embed(
             title='🎵 Music Player',
-            description='**Digite o nome de uma música ou uma URL do YouTube aqui para tocar!**\n\nSuporta pesquisa por texto, links de vídeos e playlists.',
-            color=discord.Color.blurple()
+            description=(
+                '**Clique na 🔍 Lupa para buscar uma música ou digite o nome/link aqui!**\n\n'
+                'Suporta links diretos, playlists e pesquisa por texto com 5 opções.'
+            ),
+            color=discord.Color.blurple(),
         )
         embed.set_footer(text='Nenhuma música tocando no momento.')
         return embed
@@ -61,22 +154,18 @@ def build_embed(state: dict) -> discord.Embed:
     title, url = current
     paused = state.get('paused', False)
     repeat = state.get('repeat', 0)
-    volume = state.get('volume', 0.5)
+    volume = state.get('volume', 1.0)
     queue_titles = state.get('queue_titles', [])
 
     status = '⏸️ Pausado' if paused else '▶️ Tocando agora'
     color = discord.Color.orange() if paused else discord.Color.green()
 
-    embed = discord.Embed(
-        title=status,
-        description=f'**[{title}]({url})**',
-        color=color
-    )
+    embed = discord.Embed(title=status, description=f'**[{title}]({url})**', color=color)
     embed.add_field(name='🔁 Repeat', value=REPEAT_LABELS[repeat], inline=True)
     embed.add_field(name='🔊 Volume', value=f'{int(volume * 100)}%', inline=True)
 
     if queue_titles:
-        preview = '\n'.join(f'`{i+1}.` {t}' for i, t in enumerate(queue_titles[:5]))
+        preview = '\n'.join(f'`{i + 1}.` {t}' for i, t in enumerate(queue_titles[:5]))
         if len(queue_titles) > 5:
             preview += f'\n_...e mais {len(queue_titles) - 5} música(s)_'
         embed.add_field(name=f'📋 Fila ({len(queue_titles)})', value=preview, inline=False)
@@ -90,12 +179,10 @@ def build_embed(state: dict) -> discord.Embed:
 # ─── Painel de botões ─────────────────────────────────────────────────────────
 
 class MusicView(discord.ui.View):
-    def __init__(self, cog: 'Music'):
+    def __init__(self, cog: 'Music', paused: bool = False):
         super().__init__(timeout=None)
         self.cog = cog
-
-    async def _get_state(self, interaction: discord.Interaction) -> dict:
-        return self.cog.get_state(interaction.guild_id)
+        self.btn_pause.emoji = '▶️' if paused else '⏸️'
 
     # ── Linha 1: Controles de reprodução ──────────────────────────────────────
 
@@ -106,7 +193,6 @@ class MusicView(discord.ui.View):
         history = state.get('history', deque())
         if history:
             prev = history.pop()
-            # Coloca a atual de volta no início da fila
             if state['current']:
                 state['queues'].insert(0, state['current'])
                 state['queue_titles'].insert(0, state['current'][0])
@@ -114,7 +200,7 @@ class MusicView(discord.ui.View):
             state['queue_titles'].insert(0, prev[0])
             vc = interaction.guild.voice_client
             if vc and (vc.is_playing() or vc.is_paused()):
-                state['skip_to_next'] = True
+                state['force_skip'] = True
                 vc.stop()
         await self.cog.update_panel(interaction.guild)
 
@@ -140,7 +226,6 @@ class MusicView(discord.ui.View):
         state = self.cog.get_state(interaction.guild_id)
         vc = interaction.guild.voice_client
         if vc and (vc.is_playing() or vc.is_paused()):
-            # Ignora o repeat de track para forçar o skip
             state['force_skip'] = True
             vc.stop()
         await self.cog.update_panel(interaction.guild)
@@ -153,6 +238,7 @@ class MusicView(discord.ui.View):
         state['queue_titles'] = []
         state['original_queues'] = []
         state['current'] = None
+        state['paused'] = False
         state['repeat'] = 0
         state['history'] = deque(maxlen=10)
         vc = interaction.guild.voice_client
@@ -164,6 +250,10 @@ class MusicView(discord.ui.View):
 
     # ── Linha 2: Extras ───────────────────────────────────────────────────────
 
+    @discord.ui.button(emoji='🔍', style=discord.ButtonStyle.success, custom_id='music:search', row=1)
+    async def btn_search(self, interaction: discord.Interaction, _):
+        await interaction.response.send_modal(MusicSearchModal(self.cog))
+
     @discord.ui.button(emoji='🔀', style=discord.ButtonStyle.secondary, custom_id='music:shuffle', row=1)
     async def btn_shuffle(self, interaction: discord.Interaction, _):
         await interaction.response.defer()
@@ -171,7 +261,8 @@ class MusicView(discord.ui.View):
         combined = list(zip(state['queues'], state['queue_titles']))
         random.shuffle(combined)
         if combined:
-            state['queues'], state['queue_titles'] = map(list, zip(*combined))
+            q, qt = zip(*combined)
+            state['queues'], state['queue_titles'] = list(q), list(qt)
         await self.cog.update_panel(interaction.guild)
 
     @discord.ui.button(emoji='🔁', style=discord.ButtonStyle.secondary, custom_id='music:repeat', row=1)
@@ -180,7 +271,6 @@ class MusicView(discord.ui.View):
         state = self.cog.get_state(interaction.guild_id)
         new_mode = (state.get('repeat', 0) + 1) % 3
         state['repeat'] = new_mode
-        # Salva snapshot da fila para repeat de fila toda
         if new_mode == 2 and not state.get('original_queues'):
             state['original_queues'] = []
             if state['current']:
@@ -212,42 +302,52 @@ class MusicView(discord.ui.View):
 # ─── Select de resultados de busca ────────────────────────────────────────────
 
 class SearchSelect(discord.ui.Select):
-    def __init__(self, results: list, cog: 'Music', guild: discord.Guild, voice_channel):
+    def __init__(self, results: list, cog: 'Music', guild: discord.Guild, is_ephemeral: bool):
         self.cog = cog
         self.guild = guild
-        self.voice_channel = voice_channel
+        self.is_ephemeral = is_ephemeral
+        self.results = results[:5]
         options = [
             discord.SelectOption(label=r['title'][:100], value=str(i))
-            for i, r in enumerate(results[:5])
+            for i, r in enumerate(self.results)
         ]
         super().__init__(placeholder='Selecione uma música...', options=options)
-        self.results = results
 
     async def callback(self, interaction: discord.Interaction):
-        await interaction.response.defer()
+        member = interaction.user
+        if not isinstance(member, discord.Member) or not member.voice or not member.voice.channel:
+            await interaction.response.send_message('⚠️ Entre em um canal de voz primeiro!', ephemeral=True)
+            return
+
         selected = self.results[int(self.values[0])]
+
+        if self.is_ephemeral:
+            await interaction.response.edit_message(
+                content=f'✅ Adicionado: **{selected["title"]}**',
+                view=None,
+            )
+        else:
+            await interaction.response.defer()
+            try:
+                await interaction.message.delete()
+            except Exception as e:
+                logger.debug(f'Não foi possível apagar mensagem de seleção: {e}')
+
+        vc = await self.cog.ensure_voice(self.guild, member.voice.channel)
         state = self.cog.get_state(self.guild.id)
-        # IMPORTANTE: ordem correta é (title, url) — igual ao resto do código
         state['queues'].append((selected['title'], selected['url']))
         state['queue_titles'].append(selected['title'])
-        # Deleta a mensagem de seleção
-        try:
-            await interaction.message.delete()
-        except Exception:
-            pass
-        if not self.guild.voice_client or (
-            not self.guild.voice_client.is_playing() and
-            not self.guild.voice_client.is_paused()
-        ):
+
+        if not vc.is_playing() and not vc.is_paused():
             await self.cog.play_next(self.guild)
         else:
             await self.cog.update_panel(self.guild)
 
 
 class SearchView(discord.ui.View):
-    def __init__(self, results, cog, guild, voice_channel):
+    def __init__(self, results: list, cog: 'Music', guild: discord.Guild, is_ephemeral: bool):
         super().__init__(timeout=30)
-        self.add_item(SearchSelect(results, cog, guild, voice_channel))
+        self.add_item(SearchSelect(results, cog, guild, is_ephemeral))
 
     async def on_timeout(self):
         self.stop()
@@ -267,24 +367,32 @@ class Music(commands.Cog):
                 'queues': [],
                 'queue_titles': [],
                 'original_queues': [],
-                'current': None,         # tupla (title, url)
+                'current': None,
                 'paused': False,
-                'repeat': 0,             # 0=off 1=track 2=queue
+                'repeat': 0,
                 'volume': 1.0,
                 'history': deque(maxlen=10),
                 'force_skip': False,
             }
         return self._states[guild_id]
 
-    # ── Painel ────────────────────────────────────────────────────────────────
+    async def ensure_voice(
+        self, guild: discord.Guild, voice_channel: discord.VoiceChannel
+    ) -> discord.VoiceClient:
+        vc = guild.voice_client
+        if not vc:
+            vc = await voice_channel.connect()
+        elif vc.channel != voice_channel:
+            await vc.move_to(voice_channel)
+        return vc
 
-    async def get_or_create_panel(self, guild: discord.Guild) -> discord.Message:
+    async def get_or_create_panel(self, guild: discord.Guild) -> discord.Message | None:
         channel = guild.get_channel(MUSIC_CHANNEL_ID)
         if not channel:
-            raise ValueError(f'Canal {MUSIC_CHANNEL_ID} não encontrado.')
+            return None
 
         state = self.get_state(guild.id)
-        view = MusicView(self)
+        view = MusicView(self, paused=state.get('paused', False))
 
         if guild.id in self._panel_messages:
             try:
@@ -293,14 +401,15 @@ class Music(commands.Cog):
                 return msg
             except discord.NotFound:
                 pass
+            except Exception as e:
+                logger.warning(f'Erro ao editar painel existente em {guild.name}: {e}')
 
-        # Limpa msgs antigas do bot para manter o canal organizado
-        async for old_msg in channel.history(limit=30):
+        async for old_msg in channel.history(limit=20):
             if old_msg.author == self.bot.user:
                 try:
                     await old_msg.delete()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f'Erro ao limpar mensagem antiga do painel: {e}')
 
         msg = await channel.send(embed=build_embed(state), view=view)
         self._panel_messages[guild.id] = msg
@@ -308,7 +417,7 @@ class Music(commands.Cog):
 
     async def update_panel(self, guild: discord.Guild):
         state = self.get_state(guild.id)
-        view = MusicView(self)
+        view = MusicView(self, paused=state.get('paused', False))
         try:
             msg = self._panel_messages.get(guild.id)
             if msg:
@@ -318,49 +427,38 @@ class Music(commands.Cog):
         except discord.NotFound:
             await self.get_or_create_panel(guild)
         except Exception as e:
-            logging.error(f'Erro ao atualizar painel: {e}')
-
-    # ── Reprodução ────────────────────────────────────────────────────────────
+            logger.error(f'Erro ao atualizar painel: {e}')
 
     async def play_next(self, guild: discord.Guild):
         state = self.get_state(guild.id)
         vc = guild.voice_client
-
         if not vc or not vc.is_connected():
             state['current'] = None
+            state['paused'] = False
             await self.update_panel(guild)
             return
 
         force_skip = state.pop('force_skip', False)
-
-        # Repeat track (ignora se foi skip forçado)
         if not force_skip and state['repeat'] == 1 and state['current']:
-            title, url = state['current']
-            await self._play_track(guild, url, title)
+            await self._play_track(guild, state['current'][1], state['current'][0])
             return
 
-        # Repeat queue
-        if state['repeat'] == 2 and not state['queues']:
-            if state['original_queues']:
-                state['queues'] = list(state['original_queues'])
-                state['queue_titles'] = [s[0] for s in state['original_queues']]
+        if state['repeat'] == 2 and not state['queues'] and state['original_queues']:
+            state['queues'] = list(state['original_queues'])
+            state['queue_titles'] = [s[0] for s in state['original_queues']]
 
         if not state['queues']:
             state['current'] = None
+            state['paused'] = False
             await self.update_panel(guild)
-            channel = guild.get_channel(MUSIC_CHANNEL_ID)
-            if channel:
-                await channel.send('✅ A fila terminou!', delete_after=10)
             if vc.is_connected():
                 await vc.disconnect()
             return
 
         title, url = state['queues'].pop(0)
         state['queue_titles'].pop(0)
-
         if state['current']:
             state['history'].append(state['current'])
-
         state['current'] = (title, url)
         state['paused'] = False
 
@@ -375,246 +473,250 @@ class Music(commands.Cog):
         if not vc:
             return
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
+        stream_opts = _build_ydl_opts(
+            format='bestaudio[protocol*=m3u8]/bestaudio/best',
+            noplaylist=True,
+            extract_flat=False,
+            ignoreerrors=False,
+        )
+
         try:
-            # Opções específicas para extração de stream (sem extract_flat)
-            ydl_stream_opts = {
-                'format': 'bestaudio/best',
-                'quiet': True,
-                'noplaylist': True,
-                'nocheckcertificate': True,
-                'ignoreerrors': False,
-                'no_warnings': True,
-                'source_address': '0.0.0.0',
-                'extract_flat': False,          # garante extração completa
-                'cookiefile': COOKIES_FILE,
-            }
-            with yt_dlp.YoutubeDL(ydl_stream_opts) as ydl:
-                info = await loop.run_in_executor(
-                    None, lambda: ydl.extract_info(url, download=False)
-                )
+            def _extract():
+                with yt_dlp.YoutubeDL(stream_opts) as ydl:
+                    return ydl.extract_info(url, download=False)
 
-            # Log das chaves disponíveis para debug
-            logging.debug(f"yt-dlp info keys para '{title}': {list(info.keys())}")
-
-            stream_url = None
-
-            # 1) URL direta no topo (formato já selecionado)
-            if info.get('url'):
-                stream_url = info['url']
-
-            # 2) requested_formats (quando yt-dlp mescla áudio+vídeo)
-            elif info.get('requested_formats'):
-                for fmt in info['requested_formats']:
-                    if fmt.get('acodec') != 'none' and fmt.get('url'):
-                        stream_url = fmt['url']
-                        break
-
-            # 3) Lista de formats — pega o melhor áudio disponível
-            elif info.get('formats'):
-                audio_formats = [
-                    f for f in info['formats']
-                    if f.get('url') and f.get('acodec') not in (None, 'none')
-                ]
-                if not audio_formats:
-                    audio_formats = [f for f in info['formats'] if f.get('url')]
-
-                if audio_formats:
-                    best = max(audio_formats, key=lambda f: f.get('abr') or f.get('tbr') or 0)
-                    stream_url = best['url']
-
-            if not stream_url:
-                logging.error(f"Chaves retornadas pelo yt-dlp: {list(info.keys())}")
-                raise ValueError(f"yt-dlp não retornou URL de stream para '{title}'")
-
+            info = await loop.run_in_executor(None, _extract)
+            stream_url = _extract_stream_url(info, title)
         except Exception as e:
-            logging.error(f"Erro ao obter stream de '{title}': {e}", exc_info=True)
+            logger.error(f"Erro ao carregar stream de '{title}': {e}", exc_info=True)
             channel = guild.get_channel(MUSIC_CHANNEL_ID)
             if channel:
-                await channel.send(f'❌ Erro ao carregar **{title}**, pulando...', delete_after=5)
+                await channel.send(f'❌ Erro ao carregar **{title}**, pulando...', delete_after=6)
             await self.play_next(guild)
             return
 
+        conn = getattr(vc, '_connection', None)
+        dave_session = getattr(conn, 'dave_session', None)
+        logger.info(
+            f"▶️ Tocando '{title}' (id={info.get('id')}, format={info.get('format_id')}, "
+            f"protocol={info.get('protocol')}, mode={getattr(conn, 'mode', None)}, "
+            f"dave_v={getattr(conn, 'dave_protocol_version', None)}, "
+            f"dave_ready={getattr(dave_session, 'ready', None)}, "
+            f"can_encrypt={getattr(conn, 'can_encrypt', None)})"
+        )
         source = FFmpegPCMAudio(stream_url, **FFMPEG_OPTIONS)
         source = discord.PCMVolumeTransformer(source, volume=state['volume'])
+        started_at = time.monotonic()
 
         def after_playing(error):
+            elapsed = time.monotonic() - started_at
             if error:
-                logging.error(f'Erro durante reprodução: {error}')
+                logger.error(f"Erro durante reprodução de '{title}' ({elapsed:.1f}s): {error}")
+            elif elapsed < 2.0 and not state.get('force_skip'):
+                logger.warning(
+                    f"⚠️ Reprodução de '{title}' encerrou muito rápido ({elapsed:.2f}s) — possível falha no stream/FFmpeg."
+                )
+            else:
+                logger.info(f"⏹️ Finalizou '{title}' após {elapsed:.1f}s")
             asyncio.run_coroutine_threadsafe(self.play_next(guild), self.bot.loop)
 
         if vc.is_playing() or vc.is_paused():
             vc.stop()
-
         vc.play(source, after=after_playing)
         await self.update_panel(guild)
 
-    # ── Busca ─────────────────────────────────────────────────────────────────
+    async def search_youtube(self, query: str, max_results: int = 5) -> list[dict]:
+        loop = asyncio.get_running_loop()
+        search_opts = _build_ydl_opts(
+            extract_flat=True,
+            default_search='ytsearch',
+            noplaylist=True,
+        )
 
-    async def search_youtube(self, query: str, max_results: int = 5) -> list:
-        ydl_opts = {
-            'quiet': True,
-            'extract_flat': True,
-            'default_search': 'ytsearch',
-            'max_downloads': max_results,
-            'no_warnings': True,
-            'cookiefile': COOKIES_FILE,
-        }
-        loop = asyncio.get_event_loop()
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = await loop.run_in_executor(
-                None, lambda: ydl.extract_info(f'ytsearch{max_results}:{query}', download=False)
-            )
-            results = []
-            for e in info.get('entries', []):
-                # Constrói sempre a URL pelo ID para garantir URL válida
-                video_id = e.get('id')
-                url = f'https://www.youtube.com/watch?v={video_id}' if video_id else e.get('url', '')
-                if url:
-                    results.append({'url': url, 'title': e.get('title', 'Sem título')})
-            return results
+        def _search():
+            with yt_dlp.YoutubeDL(search_opts) as ydl:
+                return ydl.extract_info(f'ytsearch{max_results}:{query}', download=False)
 
-    def is_playlist(self, url: str) -> bool:
-        return 'list=' in url or '/playlist' in url or '/sets/' in url
+        info = await loop.run_in_executor(None, _search)
+        results = []
+        for entry in (info or {}).get('entries', []) or []:
+            if not entry:
+                continue
+            url = _build_entry_url(entry)
+            if url:
+                results.append({'url': url, 'title': entry.get('title', 'Sem título')})
+        return results
 
-    def build_entry_url(self, entry: dict) -> str | None:
-        entry_id = entry.get('id')
-        entry_url = entry.get('url', '')
-        if entry_url.startswith('http'):
-            return entry_url
-        if entry_id:
-            return f'https://www.youtube.com/watch?v={entry_id}'
-        return None
-
-    # ── Handler de mensagens do canal ─────────────────────────────────────────
-
-    async def handle_song_request(self, message: discord.Message):
-        query = message.content.strip()
-        guild = message.guild
-        author = message.author
-        channel = guild.get_channel(MUSIC_CHANNEL_ID)
-
-        # Apaga a mensagem do usuário para manter o canal limpo
-        try:
-            await message.delete()
-        except Exception:
-            pass
-
-        # Garante que o painel existe
-        await self.get_or_create_panel(guild)
-
-        # Usuário precisa estar em canal de voz
-        if not author.voice or not author.voice.channel:
-            if channel:
-                await channel.send(
-                    f'⚠️ {author.mention} Entre em um canal de voz primeiro!',
-                    delete_after=6
-                )
+    async def process_query(
+        self,
+        guild: discord.Guild,
+        author: discord.Member | discord.User,
+        query: str,
+        reply,
+        is_ephemeral: bool,
+    ):
+        if not query:
             return
 
-        # Conecta ao canal de voz
-        vc = guild.voice_client
-        if not vc:
-            vc = await author.voice.channel.connect()
-        elif vc.channel != author.voice.channel:
-            await vc.move_to(author.voice.channel)
+        logger.info(f'🎵 Pedido recebido de {author}: {query}')
+
+        if not isinstance(author, discord.Member) or not author.voice or not author.voice.channel:
+            if is_ephemeral:
+                await reply('⚠️ Entre em um canal de voz primeiro!', ephemeral=True)
+            else:
+                await reply('⚠️ Entre em um canal de voz primeiro!', delete_after=6)
+            return
 
         state = self.get_state(guild.id)
+        loop = asyncio.get_running_loop()
 
-        # ── URL ──────────────────────────────────────────────────────────────
+        # ── Link direto (toca direto, sem perguntar) ─────────────────────────
         if query.startswith(('http://', 'https://')):
+            try:
+                vc = await self.ensure_voice(guild, author.voice.channel)
+            except Exception as e:
+                logger.error(f'Erro ao conectar no canal de voz: {e}', exc_info=True)
+                msg = '❌ Não consegui conectar ao canal de voz.'
+                await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=6))
+                return
 
-            # Playlist
-            if self.is_playlist(query):
-                searching = await channel.send('📋 Carregando playlist, aguarde...', delete_after=15)
+            if _is_playlist_url(query):
                 try:
-                    loop = asyncio.get_event_loop()
-                    with yt_dlp.YoutubeDL(YDL_OPTS_PLAYLIST) as ydl:
-                        info = await loop.run_in_executor(
-                            None, lambda: ydl.extract_info(query, download=False)
-                        )
-                    if not info:
-                        await channel.send('❌ Não foi possível acessar a playlist.', delete_after=8)
-                        return
+                    playlist_opts = _build_ydl_opts(
+                        extract_flat='in_playlist',
+                        noplaylist=False,
+                        ignoreerrors=True,
+                    )
+                    def _extract_playlist():
+                        with yt_dlp.YoutubeDL(playlist_opts) as ydl:
+                            return ydl.extract_info(query, download=False)
 
-                    entries_raw = info.get('entries') or []
-                    entries = [e for e in entries_raw if e]
-
+                    info = await loop.run_in_executor(None, _extract_playlist)
+                    entries = [e for e in ((info or {}).get('entries') or []) if e]
                     if not entries:
-                        await channel.send('❌ Playlist vazia ou sem músicas válidas.', delete_after=8)
+                        msg = '❌ Playlist vazia ou inacessível.'
+                        await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
                         return
 
                     added = 0
                     for entry in entries:
-                        entry_url = self.build_entry_url(entry)
+                        entry_url = _build_entry_url(entry)
                         if not entry_url:
                             continue
-                        entry_title = entry.get('title', 'Sem título')
+                        entry_title = entry.get('title') or 'Sem título'
                         state['queues'].append((entry_title, entry_url))
                         state['queue_titles'].append(entry_title)
                         added += 1
 
-                    playlist_title = info.get('title', 'Playlist')
-                    await channel.send(
-                        f'✅ **{added}** músicas de **{playlist_title}** adicionadas à fila!',
-                        delete_after=8
+                    if added == 0:
+                        msg = '❌ Nenhuma música válida encontrada na playlist.'
+                        await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
+                        return
+
+                    playlist_title = (info or {}).get('title') or 'Playlist'
+                    msg = f'✅ **{added}** músicas de **{playlist_title}** adicionadas à fila!'
+                    await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
+                except Exception as e:
+                    logger.error(f'Erro ao carregar playlist: {e}', exc_info=True)
+                    msg = '❌ Erro ao carregar playlist.'
+                    await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
+                    return
+            else:
+                try:
+                    info_opts = _build_ydl_opts(
+                        noplaylist=True,
+                        extract_flat=True,
+                        ignoreerrors=False,
                     )
+                    def _extract_single():
+                        with yt_dlp.YoutubeDL(info_opts) as ydl:
+                            return ydl.extract_info(query, download=False)
+
+                    info = await loop.run_in_executor(None, _extract_single)
+                    title = (info or {}).get('title') or query
+                    state['queues'].append((title, query))
+                    state['queue_titles'].append(title)
+                    msg = f'✅ Adicionado: **{title}**'
+                    await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=6))
                 except Exception as e:
-                    logging.error(f'Erro ao carregar playlist: {e}', exc_info=True)
-                    await channel.send(f'❌ Erro ao carregar playlist.', delete_after=8)
+                    logger.error(f'Erro ao processar URL {query}: {e}', exc_info=True)
+                    msg = '❌ Erro ao obter informações do link. Verifique a URL ou tente novamente.'
+                    await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
                     return
 
-            # URL simples
+            if not vc.is_playing() and not vc.is_paused():
+                await self.play_next(guild)
             else:
-                try:
-                    loop = asyncio.get_event_loop()
-                    with yt_dlp.YoutubeDL({'quiet': True, 'noplaylist': True}) as ydl:
-                        info = await loop.run_in_executor(
-                            None, lambda: ydl.extract_info(query, download=False)
-                        )
-                        title = info.get('title', 'Sem título')
-                except Exception as e:
-                    await channel.send(f'❌ Erro ao obter informações da URL.', delete_after=8)
-                    return
+                await self.update_panel(guild)
+            return
 
-                state['queues'].append((title, query))
-                state['queue_titles'].append(title)
+        # ── Pesquisa por texto (mostra sempre as 5 opções) ────────────────────
+        try:
+            results = await self.search_youtube(query, max_results=5)
+        except Exception as e:
+            logger.error(f"Erro ao buscar '{query}': {e}", exc_info=True)
+            msg = '❌ Erro ao buscar no YouTube. Tente novamente.'
+            await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
+            return
 
-        # ── Pesquisa por texto ────────────────────────────────────────────────
+        if not results:
+            msg = '❌ Nenhum resultado encontrado.'
+            await (reply(msg, ephemeral=True) if is_ephemeral else reply(msg, delete_after=8))
+            return
+
+        view = SearchView(results, self, guild, is_ephemeral=is_ephemeral)
+        prompt = f'🔍 Resultados para **{query}** — selecione uma música:'
+        if is_ephemeral:
+            await reply(prompt, view=view, ephemeral=True)
         else:
-            searching = await channel.send(f'🔍 Buscando **{query}**...', delete_after=10)
-            results = await self.search_youtube(query)
+            await reply(prompt, view=view, delete_after=35)
 
-            if not results:
-                await channel.send('❌ Nenhum resultado encontrado.', delete_after=8)
-                return
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not message.guild:
+            return
+        if message.channel.id != MUSIC_CHANNEL_ID:
+            return
 
-            first = results[0]
+        query = message.content.strip()
+        try:
+            await message.delete()
+        except Exception as e:
+            logger.debug(f'Não foi possível apagar mensagem no canal de música: {e}')
 
-            # Se o resultado é óbvio, toca direto
-            if len(results) == 1 or query.lower() in first['title'].lower():
-                state['queues'].append((first['title'], first['url']))
-                state['queue_titles'].append(first['title'])
-            else:
-                # Mostra menu de seleção com botões
-                try:
-                    await searching.delete()
-                except Exception:
-                    pass
-                view = SearchView(results, self, guild, author.voice.channel)
-                select_msg = await channel.send(
-                    f'🔍 Resultados para **{query}** — selecione uma música:',
-                    view=view,
-                    delete_after=35
-                )
-                return  # Aguarda o callback do select
+        if not query:
+            return
 
-        # Toca se não houver música
-        if not vc.is_playing() and not vc.is_paused():
-            await self.play_next(guild)
-        else:
-            await self.update_panel(guild)
+        logger.info(f'🎵 Pedido recebido de {author}: {query}')
+
+        await self.get_or_create_panel(message.guild)
+
+        async def _channel_reply(content: str, view=None, delete_after: float = 6):
+            kwargs = {'delete_after': delete_after}
+            if view is not None:
+                kwargs['view'] = view
+            await message.channel.send(content, **kwargs)
+
+        await self.process_query(
+            guild=message.guild,
+            author=message.author,
+            query=query,
+            reply=_channel_reply,
+            is_ephemeral=False,
+        )
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        await self.bot.wait_until_ready()
+        for guild in self.bot.guilds:
+            try:
+                await self.get_or_create_panel(guild)
+            except Exception as e:
+                logger.warning(f'Painel de música não iniciado em {guild.name}: {e}')
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(Music(bot))
+    cog = Music(bot)
+    await bot.add_cog(cog)
+    bot.add_view(MusicView(cog))
